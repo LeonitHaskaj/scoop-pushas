@@ -30,7 +30,7 @@ jobs:
           "$HOME\scoop\shims" >> $env:GITHUB_PATH
           $env:Path = "$HOME\scoop\shims;$env:Path"
           git config --global --add safe.directory '*'
-          scoop bucket add pushas $env:GITHUB_WORKSPACE
+          scoop bucket add pushas "file:///$($env:GITHUB_WORKSPACE.Replace("\", "/"))"
           scoop install pushas/pushas
           if (-not (Test-Path "$HOME\scoop\apps\pushas\current\pushas.exe")) { throw "PushAs wasn't installed" }
       - name: Move to the latest release

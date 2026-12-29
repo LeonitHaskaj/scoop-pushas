@@ -1,0 +1,58 @@
+# Installs PushAs from this bucket on a clean Windows machine, moves the bucket
+# to the latest release if there is one, upgrades, and uninstalls. The new
+# version is pushed only if all of that worked.
+name: pushas
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: pushas
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install Scoop and PushAs
+        run: |
+          Invoke-RestMethod https://get.scoop.sh -OutFile "$env:RUNNER_TEMP\install.ps1"
+          & "$env:RUNNER_TEMP\install.ps1" -RunAsAdmin
+          "$HOME\scoop\shims" >> $env:GITHUB_PATH
+          $env:Path = "$HOME\scoop\shims;$env:Path"
+          git config --global --add safe.directory '*'
+          scoop bucket add pushas $env:GITHUB_WORKSPACE
+          scoop install pushas/pushas
+          if (-not (Test-Path "$HOME\scoop\apps\pushas\current\pushas.exe")) { throw "PushAs wasn't installed" }
+      - name: Move to the latest release
+        shell: bash
+        run: |
+          ./update.sh
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet || git commit -am "PushAs $(sed -n 's/^    "version": "\(.*\)",.*/\1/p' bucket/pushas.json)"
+      - name: Upgrade and uninstall
+        run: |
+          scoop update
+          scoop update pushas
+          $want = (Get-Content -Raw bucket/pushas.json | ConvertFrom-Json).version
+          $app = "$HOME\scoop\apps\pushas\current"
+          $got = (Get-Item "$app\pushas.exe").VersionInfo.ProductVersion
+          if ($got -ne $want) { throw "pushas.exe is $got, not $want" }
+          & "$app\pushas-cli.exe" whoami $HOME
+          if ($LASTEXITCODE -notin 0, 1) { throw "pushas-cli doesn't run" }
+          if (Test-Path "$app\uninstall.exe") { throw "the installer's own uninstaller was left behind" }
+          scoop uninstall pushas
+          if (Test-Path "$HOME\scoop\apps\pushas") { throw "PushAs is still there" }
+      - name: Keep the new version
+        shell: bash
+        run: git push
